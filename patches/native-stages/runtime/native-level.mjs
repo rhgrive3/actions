@@ -471,10 +471,28 @@ export class NativeLevel extends Level {
   this.blockStamp=new Uint32Array(blocks.length);
  }
  invalidateMinimapSupport(){this.minimapSupportRevision=(this.minimapSupportRevision||0)+1;}
+ // Only the match Worker owns a static collision tree and a single match
+ // clock. A bot can ask about the same landing several times in one step.
+ // Quantization chooses a slot only. Hits require the exact three inputs.
+ cacheWorkerGround(clock){
+  this._workerGround={clock,world:this.triangleWorld,slots:new Float64Array(256*5).fill(NaN)};
+ }
  groundHeight(x,z,yMax=50){
   if(!this.triangleWorld?.nodes||this.triangleWorld.nodes.length<8)return -Infinity;
   const yMin=this.triangleWorld.nodes[1]-1;
   if(yMax<yMin)return -Infinity;
+  const cache=this._workerGround;
+  if(cache&&cache.clock.advancing&&cache.world===this.triangleWorld&&cache.world.hasCanonicalRay()){
+   const i=((Math.imul(x*128,31)^Math.imul(z*128,73)^Math.imul(yMax*128,113))&255)*5;
+   const a=cache.slots,tick=cache.clock.ticks;
+   if(a[i]===tick&&a[i+1]===x&&a[i+2]===z&&a[i+3]===yMax)return a[i+4];
+   const height=this._groundHeightRay(x,z,yMax,yMin);
+   a[i]=tick;a[i+1]=x;a[i+2]=z;a[i+3]=yMax;a[i+4]=height;
+   return height;
+  }
+  return this._groundHeightRay(x,z,yMax,yMin);
+ }
+ _groundHeightRay(x,z,yMax,yMin){
   const hit=this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,yMax-yMin+1,this._groundOptions,this._groundHit);
   return hit?hit.point.y:-Infinity;
  }

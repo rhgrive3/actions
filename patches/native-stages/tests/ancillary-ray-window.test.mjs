@@ -18,7 +18,7 @@ const load=(code,plain)=>{
   if(plain)code=code.replace(direct,'tn < 1.45');
   code=code.replace(/import .*native-paint.*;\n/,Object.values(helpers).filter(f=>typeof f==='function').map(f=>f.toString()).join('\n')+'\n')
     .replace(/from '(\.\/[^']+)'/g,(_,rel)=>'from '+JSON.stringify(new URL('../../splatoon3/runtime/'+rel,import.meta.url).href))
-    .replace('dT, contract, cells = null) {','dT, contract, cells = null) { prepares++;');
+    .replace(/function prepareAncillary\([^)]*\) \{/, '$& prepares++;');
   return import('data:text/javascript;base64,'+Buffer.from('let prepares=0;\n'+code+'\nexport {claimAncillaryCells,ensureOwnershipState};export const count=()=>prepares;').toString('base64'));
 };
 // The same module with both shortcuts off is the reference.

@@ -30,7 +30,42 @@ function applyCells(paint, d) {
   paint.version = d.version;
 }
 
-function applyPaint(paint, d, detail) {
+// Runs only reference earlier literals in this packet. The scratch ends
+// at the synchronous replay: InkLog copies its own history, and the original
+// packet (including its wire byte count) remains intact for diagnostics.
+function expandAtlas(paint, q, words) {
+  if (!words) return q;
+  let out = paint._workerAtlasScratch;
+  if (!out || out.length < words) {
+    out = new Float64Array(2 ** Math.ceil(Math.log2(words)));
+    if (out.length <= 524288) paint._workerAtlasScratch = out;
+  }
+  let at = 0;
+  for (let i = 0; i < q.length;) {
+    if (q[i] !== -2) {
+      const start = i;
+      do { i += q[i] === -1 ? 2 : 18; } while (i < q.length && q[i] !== -2);
+      out.set(q.subarray(start, i), at);
+      at += i - start;
+      continue;
+    }
+    const start = q[i + 1], count = q[i + 2], tn = q[i + 3], dt = q[i + 4];
+    if (!(count > 0 && count % 18 === 0 && start >= 0 && start + count <= i))
+      throw Error('Invalid match paint run');
+    out.set(q.subarray(start, start + count), at);
+    const end = at + count;
+    for (let k = at + 15; k < end; k += 18) {
+      out[k] = tn;
+      out[k + 1] = dt;
+    }
+    at = end;
+    i += 5;
+  }
+  if (at !== words) throw Error('Invalid match paint length');
+  return out.subarray(0, at);
+}
+
+function applyPaint(paint, d, detail, atlas) {
   paint.useFixedPaintClock();
   applyCells(paint, d);
   paint.counts[0] = d.counts[0];
@@ -47,8 +82,8 @@ function applyPaint(paint, d, detail) {
     }
     paint.inkDirty = d.dirty;
   }
-  if (detail) detail.paintReplay(paint, d.atlas, replayPaint);
-  else replayPaint(paint, d.atlas);
+  if (detail) detail.paintReplay(paint, atlas, replayPaint);
+  else replayPaint(paint, atlas);
 }
 
 function actors(m, d) {
@@ -265,8 +300,9 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   }
   detail?.phase('headerAndDeadline',t);
   t = detail?.now();
-  m._inkLog?.append(d.atlas);
-  applyPaint(G.paint, d, detail);
+  const atlas = expandAtlas(G.paint, d.atlas, d.atlasWords);
+  m._inkLog?.append(atlas);
+  applyPaint(G.paint, d, detail, atlas);
   detail?.phase('paintAndCells',t);
   t = detail?.now();
   actors(m, d);

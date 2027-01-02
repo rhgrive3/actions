@@ -15,8 +15,8 @@ test('Worker retains gameplay transforms through squid transitions and ankle cor
     assert.equal(ch.lodSets.some(set => set?.list.length), !unseen);
     ch.onEvent = null;
     const { squidBank, squidRig } = ch.sourceMotion;
-    const counts = { samples: 0, eyes: 0, world: 0 };
-    for (const [obj, method, key] of [[squidBank, 'sample', 'samples'], [squidRig, 'deformEyes', 'eyes'],
+    const counts = { samples: 0, eyes: 0, world: 0, tank: 0 };
+    for (const [obj, method, key] of [[ch, '_updateTank', 'tank'], [squidBank, 'sample', 'samples'], [squidRig, 'deformEyes', 'eyes'],
       [api.THREE.Object3D.prototype, 'updateWorldMatrix', 'world']]) {
       const original = obj[method];
       obj[method] = function (...args) {
@@ -59,7 +59,10 @@ test('Worker retains gameplay transforms through squid transitions and ankle cor
         assert.deepEqual(poses[1], poses[0], hz + ' Hz frame ' + frame);
       }
     }
+    assert.equal(simulation.rng(), page.rng(), 'display-only branches leave the recoil RNG aligned');
     const [full, worker] = rigs.map(r => r.counts);
+    assert.ok(full.tank > 0);
+    assert.equal(worker.tank, 0);
     assert.ok(full.samples > 0 && full.eyes > 0);
     assert.equal(worker.samples, 0);
     assert.equal(worker.eyes, 0);

@@ -64,15 +64,18 @@ const bombBirths = new WeakMap();
 // every time it crosses, on both sides, so one that went back and forth brought
 // the next garbage collection closer with each reply, and for good once it grew.
 let atlasPage = new Float64Array(8192), atlasUsed = 0;
+let atlasBatch = 1, savedWords = 0;
 function reserveAtlas(words) {
   if (atlasUsed + words <= atlasPage.length) return;
   const old = atlasPage;
   atlasPage = new Float64Array(old.length * 2);
   atlasPage.set(old.subarray(0, atlasUsed));
 }
-function finishAtlas() {
+function finishAtlas(result) {
+  if (savedWords) result.atlasWords = atlasUsed + savedWords;
   const out = atlasPage.slice(0, atlasUsed);
-  atlasUsed = 0;
+  atlasUsed = savedWords = 0;
+  atlasBatch++;
   return out;
 }
 // The round can end partway through an input batch. Snapshot the legal
@@ -113,9 +116,38 @@ class SimulationPaint extends PaintSystem {
   // for up to 3.3 seconds. Only the two growth clocks change. Cache the
   // accepted commands, never the ownership grid or the whole reply buffer.
   _emitGrowth(g, tn, dT, dripOnly, bodyOnly = false) {
-    if (!dripOnly || bodyOnly || verify || g.netOrderId || !borders ||
-        g.entryStride !== 8 || g.entries.length < 64 || g.R !== g.entryRadius)
+    if (bodyOnly || verify || g.netOrderId || !borders || g.entryStride !== 8 ||
+        g.R !== g.entryRadius || (g._iwBodyEmitted && g.kind >= 8 && !g.dripDur))
       return super._emitGrowth(g, tn, dT, dripOnly, bodyOnly);
+    // During catch-up, a local stamp often draws exactly the same faces
+    // several times in ONE reply. Its entries are immutable until release.
+    // Reference the first run of literal quads, with the two new clocks.
+    const run = g._workerRun;
+    if (run && run.batch === atlasBatch && run.drip === dripOnly && run.layout === borders &&
+        run.entries === g.entries && run.length === g.entries.length && run.radius === g.R &&
+        run.kind === g.kind && run.seed === g.seed && run.team === g.team && run.duration === g.dripDur) {
+      if (run.words) {
+        reserveAtlas(5);
+        atlasPage[atlasUsed++] = -2;
+        atlasPage[atlasUsed++] = run.start;
+        atlasPage[atlasUsed++] = run.words;
+        atlasPage[atlasUsed++] = tn;
+        atlasPage[atlasUsed++] = dT;
+        savedWords += run.words - 5;
+        this.quads += run.words / 18;
+      }
+      return;
+    }
+    const start = atlasUsed;
+    if (dripOnly && g.entries.length >= 64) this._writeDrips(g, tn, dT);
+    else super._emitGrowth(g, tn, dT, dripOnly);
+    const record = run || (g._workerRun = {});
+    record.batch = atlasBatch; record.drip = dripOnly; record.layout = borders;
+    record.entries = g.entries; record.length = g.entries.length; record.radius = g.R;
+    record.kind = g.kind; record.seed = g.seed; record.team = g.team; record.duration = g.dripDur;
+    record.start = start; record.words = atlasUsed - start;
+  }
+  _writeDrips(g, tn, dT) {
     const cached = g._workerDrips;
     if (cached && cached.layout === borders && cached.entries === g.entries &&
         cached.length === g.entries.length && cached.radius === g.R &&
@@ -134,7 +166,7 @@ class SimulationPaint extends PaintSystem {
       return;
     }
     const start = atlasUsed;
-    super._emitGrowth(g, tn, dT, dripOnly, bodyOnly);
+    super._emitGrowth(g, tn, dT, true);
     const words = atlasUsed - start;
     const other = (this._dripWords || 0) - (cached?.commands.length || 0);
     // Bound all live copies to 1 MiB. A single copy fits reserveAtlas's
@@ -147,6 +179,10 @@ class SimulationPaint extends PaintSystem {
   }
   _releaseSplatGrowth(g) {
     // Both the record and its entry array go back to independent pools.
+    if (g?._workerRun) {
+      g._workerRun.batch = 0;
+      g._workerRun.entries = g._workerRun.layout = null;
+    }
     if (g?._workerDrips) {
       this._dripWords -= g._workerDrips.commands.length;
       g._workerDrips = null;
@@ -301,6 +337,7 @@ async function init(d) {
   // The Worker owns this projected input. NativeLevel has built the live
   // faces; keep their triangle views, not the duplicate constructor rows.
   d.level.manifest.faces = null;
+  if (!verify) level.cacheWorkerGround(game.s3Clock);
   G.physics = new NativePhysics(level);
   const nav = (G.nav = Object.assign(new NavGraph(level, G.physics, { deferBuild: !!d.nav }), d.nav));
   G.paint = new SimulationPaint(null, level, {
@@ -578,7 +615,7 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
   else {
     const cells = dirtyCells(paint);
     profile?.mark('cells');
-    const atlas = finishAtlas();
+    const atlas = finishAtlas(result);
     profile?.mark('atlas');
     Object.assign(result, {
       cells,

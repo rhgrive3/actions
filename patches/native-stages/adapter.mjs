@@ -340,7 +340,7 @@ const game = new Game();`);
   // their own, and most of its pieces miss any one small chart. Build only the
   // pieces that can touch this face's cells; such a mask belongs to this face
   // alone, so it is used in place and never enters the shared cache.
-  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells);', `    // A stamp of rays alone settles for good in this pass: nothing reads its cache.
+  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells, r);', `    // A stamp of rays alone settles for good in this pass: nothing reads its cache.
     const nativeDirect = isNative && (localSlam || !floorSettled && (tn < 1.45 || raysOnly));
     if (isNative && !nativeDirect && !nativeSlot) {
       const pool = paint._nativeMaskPool || (paint._nativeMaskPool = []);
@@ -354,7 +354,7 @@ const game = new Game();`);
     let mask = nativeMasks ? nativeAncillaryMaskFind(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa) : undefined;
     const settled = nativeMasks && !floorSettled && mask === undefined && tn >= 1.45 ? nativeSettledAncillarySlot(g, n / entryStride) : null;
     if (settled && nativeSettledAncillaryMatches(settled, g, contract, face.wall, face.atlas.ppm, dn, sdu, sdv, sa)) {
-      const drips = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, settled.dripContract);
+      const drips = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, settled.dripContract, null, r);
       const pieces = settled.pieces.slice();
       if (drips) for (const p of drips.pieces) if (nativePieceHasInterior(drips, p, true)) pieces.push({ ...p });
       mask = pieces.length ? { pieces, sa, sdu, sdv, margin: settled.margin, seed: settled.seed, dT } : null;
@@ -371,7 +371,7 @@ const game = new Game();`);
     const nativeFirstFast = nativeMasks && mask === undefined && floorSettled;
     if (mask === undefined || mask === false) {
       const nativeSeen = mask === false;
-      mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, nativeMasks ? null : cells);
+      mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, nativeMasks ? null : cells, r);
       if (nativeFirstFast && mask) {
         const view = nativeSlot.view;
         let count = 0;

@@ -100,7 +100,7 @@ function ancillaryTemplate(g, seed, word, sa, dirAng, spread, rayCount, satellit
       &&(!rayCount||t.rayCount===rayCount)&&(!satelliteCount||t.satelliteCount===satelliteCount)&&(!spatterCount||t.spatterCount===spatterCount))return (g._s3AncillaryTemplate=t);
   const wobbles = g._s3Wobble && g._s3WobbleSeed === seed ? g._s3Wobble : (g._s3WobbleSeed = seed, g._s3Wobble = new Map());
   const rays = rayCount ? new Float64Array(rayCount * 10) : EMPTY_F64, sats = satelliteCount ? new Float64Array(satelliteCount * 7) : EMPTY_F64;
-  const spats = spatterCount ? new Float64Array(spatterCount * 7) : EMPTY_F64, drips = new Float64Array(6 * 3);
+  const spats = spatterCount ? new Float64Array(spatterCount * 7) : EMPTY_F64;
   for (let k = 0; k < rayCount; k++) {
     const h1 = paintShapeHash(word, 0, k), h2 = paintShapeHash(word, 1, k), h3 = paintShapeHash(word, 2, k);
     const a = sa > 0 ? dirAng + (h1 - 0.5) * spread : (k + 0.35 + 0.6 * h1) / rayCount * 6.2831 + seed * 6.2831;
@@ -122,8 +122,7 @@ function ancillaryTemplate(g, seed, word, sa, dirAng, spread, rayCount, satellit
     const nx = ux * 0.75, ny = uy * 0.75 - 0.25; const l = Math.hypot(nx, ny) || 1;
     const at=k*7;spats[at]=h1;spats[at+1]=h2;spats[at+2]=h3;spats[at+3]=ux;spats[at+4]=uy;spats[at+5]=nx/l;spats[at+6]=ny/l;
   }
-  for (let k = 0; k < 6; k++) {const at=k*3;drips[at]=paintShapeHash(word,9,k);drips[at+1]=paintShapeHash(word,10,k);drips[at+2]=paintShapeHash(word,11,k);}
-  const template={seed,sa,dirAng,rayCount,satelliteCount,spatterCount,rays,sats,spats,drips};
+  const template={seed,sa,dirAng,rayCount,satelliteCount,spatterCount,rays,sats,spats,drips:null};
   if(templates.length>=8)templates.shift();templates.push(template);return (g._s3AncillaryTemplate=template);
 }
 
@@ -183,10 +182,10 @@ function ancillaryCellWindow(x0, x1, y0, y1, face, sdu, sdv, sa) {
 }
 
 // cells: optional ancillaryCellWindow. Pieces that cannot touch it are omitted.
-function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract, cells = null) {
+function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract, cells = null, radius = null) {
   const R = g.R, r2 = R * R - dn * dn;
   if (r2 <= 0 || R <= 0) return null;
-  const r = Math.sqrt(r2), fall = clamp(r / Math.max(R, 1e-3), 0, 1);
+  const r = radius ?? Math.sqrt(r2), fall = clamp(r / Math.max(R, 1e-3), 0, 1);
   const kind = g.kind, [rayCount, satelliteCount, spatterCount, dripCount] = counts(kind, contract.shapes);
   if (rayCount + satelliteCount + spatterCount + dripCount === 0) return null;
   let pIdx = 0;
@@ -254,6 +253,14 @@ function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract, c
   // Network draw rectangles are clipped to owned cells, including drips.
   // Local games draw the full mask without needing drip ownership.
   if (g.netOrderId && face.wall && fall > 0.3 && dripCount > 0) {
+    if (!T.drips) {
+      const drips = T.drips = new Float64Array(6 * 3);
+      for (let k = 0; k < 6; k++) {
+        drips[k * 3] = paintShapeHash(word, 9, k);
+        drips[k * 3 + 1] = paintShapeHash(word, 10, k);
+        drips[k * 3 + 2] = paintShapeHash(word, 11, k);
+      }
+    }
     const nD = Math.min(6, dripCount + Math.floor(R * 1.2));
     for (let k = 0; k < nD; k++) {
       const h1 = T.drips[k * 3], h2 = T.drips[k * 3 + 1], h3 = T.drips[k * 3 + 2];
@@ -647,6 +654,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
   const raysOnly = !floorSettled && sh[0] > 0 && sh[1] + sh[2] === 0;
   let rayBoxes = null;
   const activeContract = floorSettled ? dripOnlyContract(contract) : contract;
+  const cachedProjection = g.entryStride === 8 && Object.is(g.entryRadius, g.R);
   let claimed = 0, changed = false, dripIdx = 0;
   const entryStride = g.entryStride === 8 ? 8 : 7;
   for (let n = 0; n < E.length; n += entryStride) {
@@ -657,7 +665,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const face = E[n], lu = E[n + 1], lv = E[n + 2], dn = E[n + 3], sdu = E[n + 4], sdv = E[n + 5], sa = E[n + 6];
     if (!face?.atlas || dn >= g.R || face.cu <= 0 || face.cv <= 0) continue;
     if (floorSettled && (!face.wall || !g.dripDur)) continue;
-    const r = Math.sqrt(Math.max(0, g.R * g.R - dn * dn));
+    const r = cachedProjection ? E[n + 7] : Math.sqrt(Math.max(0, g.R * g.R - dn * dn));
     if (r <= 0.02) continue;
     const reach = contract.reach[g.kind] || 1;
     const ext = r * (reach + 1.4 * sa);
@@ -693,7 +701,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const cellArea = face.cu * face.cv;
     const cells = ancillaryCellWindow((i0 + 0.5) * face.cu - lu, (i1 + 0.5) * face.cu - lu,
       (j0 + 0.5) * face.cv - lv, (j1 + 0.5) * face.cv - lv, face, sdu, sdv, sa);
-    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells);
+    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells, r);
     if (!mask || !mask.pieces.length) continue;
     // Visit only cells overlapping a piece box. Dot cores use a clamped
     // effective radius plus cell-half padding, so include the full half-cell.

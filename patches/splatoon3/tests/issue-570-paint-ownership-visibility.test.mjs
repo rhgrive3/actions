@@ -96,6 +96,7 @@ function makePaint(PaintSystem, THREE) {
   paint.aStretch = new Float32Array(6000 * 4 * 3);
   paint.aGrow = new Float32Array(6000 * 4 * 4);
   paint.dryMesh = { visible: false };
+  paint._dryU = { uDry: { value: 0 } };
   paint._rippledNear = () => false;
   paint.ripple = () => {};
   paint._drawQuads = function drawIntoNoRenderer() { this.quads = 0; };
@@ -293,4 +294,25 @@ test('instant catalogue repaint cannot inherit the preceding growth lease’s em
     assert.deepEqual(submitted.slice(before).map(q => [q.team, q.mode]), [[newTeam, 0]],
       'new instant body is drawn, while the completed old body is not redrawn');
   }
+});
+
+test('completed local source stamps retain lifetime without repeating ownership or drawing', async () => {
+  const { PaintSystem, THREE } = await loadPaint(true);
+  const { paint } = makePaint(PaintSystem, THREE);
+  paint.splat(new THREE.Vector3(5, 0, 5), 1.2, 0, { kind: 'source-shot', seed: .337 });
+  const g = paint.growing[0], calls = [];
+  for (const method of ['_advanceSplatOwnership', '_emitGrowth', '_finishSplatOwnership']) {
+    const original = paint[method];
+    paint[method] = function (...args) {
+      calls.push(method);
+      return original.apply(this, args);
+    };
+  }
+  for (let i = 0; i < 8; i++) paint.flush(g.dur / 8);
+  assert.deepEqual(calls, []);
+  assert.equal(paint.growing[0], g);
+  assert.ok(Math.abs(g.age - g.dur) < 1e-10);
+  paint.flush(g.dur);
+  assert.equal(paint.growing.length, 0);
+  assert.deepEqual(calls, ['_finishSplatOwnership', '_emitGrowth']);
 });

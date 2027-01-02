@@ -154,3 +154,30 @@ for(const hz of [30,60,120])test(`real weapon-admission damage and paint command
  assert.ok(wallBefore.frames.every(row=>row[4]),'the protected target must survive');
  assert.deepEqual(wallAfter,wallBefore);
 });
+
+test('Worker ground cache shares only exact static queries within one advancing tick', () => {
+  const level = new f.NativeLevel(data()), world = level.triangleWorld;
+  const clock = { advancing: true, ticks: 1 };
+  const height = level.groundHeight(1, -1, 6);
+  level.cacheWorkerGround(clock);
+  let n = world.queryCount;
+  for (let i = 0; i < 6; i++) assert.equal(level.groundHeight(1, -1, 6), height);
+  assert.equal(world.queryCount, ++n);
+  level.groundHeight(1.000001, -1, 6);
+  assert.equal(world.queryCount, ++n, 'same hash slot, distinct x');
+  level.groundHeight(1.000001, -1, 6.000001);
+  assert.equal(world.queryCount, ++n, 'same xz, distinct ceiling');
+  const miss = level.groundHeight(200, 200, 6);
+  assert.equal(miss, -Infinity);
+  assert.equal(level.groundHeight(200, 200, 6), miss);
+  assert.equal(world.queryCount, ++n);
+  clock.ticks++;
+  level.groundHeight(200, 200, 6);
+  assert.equal(world.queryCount, ++n);
+  clock.advancing = false;
+  level.groundHeight(200, 200, 6);
+  assert.equal(world.queryCount, ++n);
+  clock.advancing = true;
+  world.ray = () => ({ point: { y: 4 } });
+  assert.equal(level.groundHeight(200, 200, 6), 4);
+});

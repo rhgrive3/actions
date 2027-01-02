@@ -138,6 +138,23 @@ export function adaptUnseenPose(rel, code, once) {
       'skip unseen body mesh construction');
     code = once(code, '  _tierProps(t) {', '  _tierProps(t) {\n    if (this.poseUnseen) return;',
       'skip unseen prop and headgear swaps');
+    // The local rig still solves feet, head, hands and weapon sockets. Gaze,
+    // ear twitches and grip changes consume the recoil random stream, so run
+    // their clocks in order and only omit the resulting display transforms.
+    code = once(code, '    this._gazeTick(dt, ex, ey);',
+      '    this._gazeTick(dt, ex, ey);\n    if (this.poseUnseen) return;', 'unseen face after gaze');
+    code = once(code, '    const sqR = spr(sp, S_GRIP,',
+      '    if (this.poseUnseen) return;\n    const sqR = spr(sp, S_GRIP,', 'unseen fingers after grip timing');
+    code = once(code, '    // toes stay flat on the ground',
+      '    if (!this.poseUnseen) {\n    // toes stay flat on the ground', 'unseen clothes and toes');
+    code = once(code, '    // ears: perk / droop with the mood',
+      '    }\n    // ears: perk / droop with the mood', 'keep ear timer independent');
+    code = once(code, '      // left-ear convention:',
+      '      if (this.poseUnseen) return;\n      // left-ear convention:', 'unseen ears after twitch timing');
+    code = once(code, '    this._updateTank(dt);', '    if (!this.poseUnseen) this._updateTank(dt);', 'unseen tank');
+    code = once(code, 'this._updateHair(dt + this._hairAcc);', 'if (!this.poseUnseen) this._updateHair(dt + this._hairAcc);', 'unseen hair');
+    code = once(code, '  _updateMaterials(dt, s) {',
+      '  _updateMaterials(dt, s) {\n    if (this.poseUnseen) return;', 'unseen materials');
     // The procedural rig has no source clips or motion bank. Its own root
     // and form handling still run, including the native squid pivot.
     code = once(code, '    this.sourceMotion?.advance(dt, s);',

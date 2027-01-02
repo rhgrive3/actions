@@ -45,6 +45,12 @@ export function adaptPaintOwnership(rel, code, replaceOnce) {
       '        this._emitGrowth(g, 3, 1, !!g.dripDur);\n        this.growing[i] = this.growing[this.growing.length - 1]; this.growing.pop(); this._releaseSplatGrowth(g); i--;',
       '        this._finishSplatOwnership(g);\n        this._emitGrowth(g, 3, 1, !!g.dripDur);\n        this.growing[i] = this.growing[this.growing.length - 1]; this.growing.pop(); this._releaseSplatGrowth(g); i--;',
       'finish completed paint ownership');
+    // Local source stencils already painted and credited their entire body
+    // at impact. Keep their original lifetime, array order and pool release.
+    code = replaceOnce(code, '      const tn = g.age / g.dur;',
+      `      const tn = g.age / g.dur;
+      if (g._iwBodyEmitted && g.kind >= 8 && !g.netOrderId && !g.dripDur && tn < 1.75) continue;`,
+      'skip complete local source stamps between impact and retirement');
     code = replaceOnce(code,
       '      this._emitGrowth(g, Math.min(tn, 3), dT, bodyDone);',
       '      this._advanceSplatOwnership(g, Math.min(tn, 3), dT);\n      this._emitGrowth(g, Math.min(tn, 3), dT, bodyDone);',

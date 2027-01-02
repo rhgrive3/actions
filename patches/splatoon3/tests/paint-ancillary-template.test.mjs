@@ -101,3 +101,19 @@ test('rays (type 0) are claimed near their center and rejected outside margin', 
   assert.equal(current.cellIsSolidlyVisible(mask, face, 0.5, 0, ray), true, 'midpoint of ray is visible');
   assert.equal(current.cellIsSolidlyVisible(mask, face, 0.5, 0.5, ray), false, 'cell outside ray stays dry');
 });
+
+test('drip hashes are deferred until a network wall needs them', () => {
+  const g = { R: 2, kind: 0, seed: .375, dripDur: 3 };
+  const face = { wall: true, cu: .25, cv: .25, atlas: { ppm: 32 } };
+  const prepare = () => current.prepareAncillary(g, face, 0, 0, 0, 0, 0, 0, 1, .5, { shapes: [[0, 0, 0, 3]] });
+  prepare();
+  const template = g._s3AncillaryTemplate;
+  assert.equal(template.drips, null);
+  g.netOrderId = 1;
+  const first = prepare();
+  assert.ok(first.pieces.some(p => p.type === 3));
+  const hashes = template.drips;
+  assert.equal(hashes.length, 18);
+  prepare();
+  assert.equal(g._s3AncillaryTemplate.drips, hashes);
+});

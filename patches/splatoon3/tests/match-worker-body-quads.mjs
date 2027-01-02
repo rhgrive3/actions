@@ -92,6 +92,29 @@ test('repeated wall drips preserve native commands across clock, atlas and pool 
   }
   const size = compare(.1, .02);
   assert.ok(size > 2 && size < 16 * 18 + 2);
+  const expand = new Function(read('match-view.mjs').match(/function expandAtlas[\s\S]*?\n}/)[0] + '\nreturn expandAtlas;')();
+  const batch = fn => {
+    for (let tick = 0; tick < 12; tick++) {
+      fn.call(paint, g, .1 + tick / 3, tick / 12, tick >= 4);
+      paint.dryMesh.visible = tick % 3 === 0;
+      paint._dryU.uDry.value = 3 / 255;
+      paint._drawQuads();
+    }
+    const meta = {}, wire = finishAtlas(meta);
+    return { wire, meta };
+  };
+  const raw = batch(emit), packed = batch(paint._emitGrowth);
+  assert.ok(packed.wire.byteLength < raw.wire.byteLength / 2);
+  assert.equal(packed.meta.atlasWords, raw.wire.length);
+  const page = {}, snapshot = packed.wire.slice();
+  assert.deepEqual(expand(page, packed.wire, packed.meta.atlasWords), raw.wire);
+  assert.deepEqual(snapshot, packed.wire);
+  const scratch = page._workerAtlasScratch;
+  const again = batch(paint._emitGrowth);
+  assert.deepEqual(expand(page, again.wire, again.meta.atlasWords), raw.wire);
+  assert.equal(page._workerAtlasScratch, scratch);
+  assert.equal(expand(page, raw.wire), raw.wire);
+  assert.throws(() => expand(page, new Float64Array([-2, 0, 18, 1, 1]), 18), /Invalid match paint run/);
   const first = g._workerDrips;
   assert.ok(first);
   assert.equal(compare(.7, .3), size);
