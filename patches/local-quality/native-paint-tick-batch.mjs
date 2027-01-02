@@ -24,11 +24,11 @@ function attach(paint, G) {
   // This path is deliberately limited to the known, unmodified local
   // batch-eligible modes. Any unknown owner, hooks, render target or
   // paint-clock state falls back to the existing synchronous implementation.
-  function ready() {
+  function ready(replay = false) {
     if (!pending && paint.rt && paint.rt !== target && paint.rt.texture) target = paint.rt;
     const game = G.game, clock = game?.s3Clock, match = game?.match;
     const accumulator = paint._paintSimulationAccumulator;
-    return !!(clock?.advancing && G.paint === paint && G.mode === 'match' &&
+    return !!((replay || clock?.advancing) && G.paint === paint && G.mode === 'match' &&
       match && BATCH_MODES.has(match.mode) && match.state === 'playing' && !match.paused &&
       !globalThis.document?.hidden && paint.geo === geometry &&
       paint.aPos === positions && positions.length === MAX_QUADS * 8 &&
@@ -90,6 +90,11 @@ function attach(paint, G) {
     pending = false;
     return result;
   } : null;
+  // Worker replies are applied between frames, outside FixedClock.advance.
+  // Use the same material and target checks as the local simulation.
+  const replayLimit = () => !pending && !advancing && !paint.quads && !paint.dryMesh.visible &&
+    paint.level?.native && G.game?.match?._presentingWorkerReply && ready(true) ? MAX_QUADS : 0;
+  paint._iwReplayQuadLimit = replayLimit;
   paint._pushQuad = wrappedPush;
   paint._drawQuads = wrappedDraw;
   paint.advanceSimulation = wrappedAdvance;
@@ -98,6 +103,7 @@ function attach(paint, G) {
   return {
     dispose() {
       if (pending && paint.quads && !globalThis.document?.hidden) emitPending();
+      if (paint._iwReplayQuadLimit === replayLimit) paint._iwReplayQuadLimit = null;
       if (paint._pushQuad === wrappedPush) paint._pushQuad = push;
       if (paint._drawQuads === wrappedDraw) paint._drawQuads = draw;
       if (paint.advanceSimulation === wrappedAdvance) paint.advanceSimulation = advance;

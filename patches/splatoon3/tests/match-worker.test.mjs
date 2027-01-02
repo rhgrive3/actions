@@ -272,6 +272,7 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
     cameraSample: () => ({}),
     present: (G, m, data, sync) => {
       shows++;
+      worker.atPresent?.(data);
       mapSync.push(sync);
     },
     on(name, fn) {
@@ -1509,4 +1510,25 @@ test('ordinary, empty cutoff, and failed Worker sends keep the original ownershi
   assert.deepEqual(failed.seen.detached, [false, false, false]);
   assert.equal(failed.hasDeadline, true); // existing listener error path; the page retires the failed worker
   assert.equal(failed.dirty, 12);
+});
+
+test('queued ticks leave before slow presentation without advancing the acknowledgement past this reply', async () => {
+  for (const steps of [1, 2, 3]) {
+    const h = hostFixture();
+    h.worker.receive({ type: 'ready' });
+    await h.ready;
+    try {
+      for (let i = 0; i < 4; i++) h.step(steps / 60);
+      assert.equal(h.worker.messages.length, 2);
+      const seen = [];
+      h.worker.atPresent = () => seen.push([h.worker.messages.length, h.game.matchWorkerStats.ticks]);
+      for (const [first, id] of [[1, 1], [2, 2], [3, 4]]) {
+        const count = (id - first + 1) * steps;
+        h.worker.receive({ type: 'frame', first, id, count, state: 'playing', cells: new Uint32Array(), atlas: new Float64Array() });
+      }
+      assert.deepEqual(seen, [[3, steps], [3, 2 * steps], [3, 4 * steps]]);
+      assert.deepEqual(h.worker.messages.flatMap(m => m.frames.map(f => f.id)), [1, 2, 3, 4]);
+      assert.equal(h.game.matchWorkerStats.state, 'running');
+    } finally { h.dispose(); }
+  }
 });

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { missesChart } from '../runtime/match-bridge.mjs';
 
 const read = (name) => fs.readFileSync(new URL(`../runtime/${name}`, import.meta.url), 'utf8');
 const install = new Function('CameraRig', `${read('render.mjs')
@@ -50,4 +52,57 @@ test('body-only landings send the same Worker commands without touching the pain
   assert.equal(deletes, 0);
   assert.throws(() => now._emitGrowth({ faces: 1 }, 0, 0, true, true), /native body quad/);
   assert.equal(now._issue570BodyOnlyDepth, 0);
+});
+
+test('repeated wall drips preserve native commands across clock, atlas and pool changes', () => {
+  const native = adaptBuildSource('src/world/paint.js',
+    fs.readFileSync(new URL('../../../inkwave-public/src/world/paint.js', import.meta.url), 'utf8'));
+  const fixture = new Function('missesChart', 'install', `
+    const DRIP_REACH = 3.9, REACH = [1.5];
+    let verify = false, borders = new Float64Array(64);
+    ${simulation.slice(simulation.indexOf('let atlasPage'), simulation.indexOf('// The round can end'))}
+    class PaintSystem {
+      splat() {}
+      _pushQuad() {}
+      _releaseSplatGrowth() {}
+      ${native.slice(native.indexOf('  _emitGrowth(g,'), native.indexOf('  _cpuSplat(f,'))}
+    }
+    install(PaintSystem);
+    ${source}
+    return { paint: new SimulationPaint(), emit: PaintSystem.prototype._emitGrowth,
+      finishAtlas, resize: () => { borders = new Float64Array(64).fill(2); } };
+  `)(missesChart, install);
+  const { paint, emit, finishAtlas } = fixture;
+  paint._initGPU();
+  const g = { entryStride: 8, team: 1, seed: .4, kind: 0, entryRadius: 1, R: 1, dripDur: 3, entries: [] };
+  for (let i = 0; i < 32; i++)
+    g.entries.push({ id: i, wall: i % 2 === 0, su: 1, sv: 1 }, (i % 7) * .55, .8, 0, 1, 1, 0, 1);
+  function compare(tn, dt) {
+    const packet = fn => {
+      fn.call(paint, g, tn, dt, true);
+      const n = paint.quads;
+      paint._drawQuads();
+      const bytes = finishAtlas();
+      assert.equal(bytes.length, n ? n * 18 + 2 : 0);
+      return bytes;
+    };
+    const reference = packet(emit);
+    assert.deepEqual(packet(paint._emitGrowth), reference);
+    return reference.length;
+  }
+  const size = compare(.1, .02);
+  assert.ok(size > 2 && size < 16 * 18 + 2);
+  const first = g._workerDrips;
+  assert.ok(first);
+  assert.equal(compare(.7, .3), size);
+  assert.equal(g._workerDrips, first);
+  fixture.resize();
+  assert.ok(compare(1, .6) > size);
+  compare(2, .8);
+  paint._releaseSplatGrowth(g);
+  assert.equal(paint._dripWords, 0);
+  assert.equal(g._workerDrips, null);
+  for (let i = 1; i < g.entries.length; i += 8) g.entries[i] = 100;
+  assert.equal(compare(2, .9), 0);
+  assert.equal(compare(3, 1), 0);
 });

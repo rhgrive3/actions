@@ -416,7 +416,8 @@ test('the fourth set splits the frame while playing, and its plain arm asks the 
     return old(...a);
   }; }
   // The game's own order: display callback, 2 ms of display update, 3 ms frame.
-  // One Worker answer of two steps arrives in it: 6 ms of steps, 4 ms there and back.
+  // One Worker answer of two steps arrives in it after 4 ms.
+  game.matchWorkerStats.droppedSeconds = 0;
   class Driver {
     metrics = { posted: 0, ahead: 0 };
     afterPaint() { return true; }
@@ -425,8 +426,9 @@ test('the fourth set splits the frame while playing, and its plain arm asks the 
       tick(3);
       const phases = game._iwDebugPhases, message = {};
       if (!phases) return;
-      phases.stampSend(message, 0); tick(4);
-      assert.equal(phases.receive({ count: 2, profilerTimes: { tag: message.profilerTag, sim: 6, pack: 1 } }, f.now()), false);
+      phases.stampSend(message, f.now() - 2); tick(4);
+      game.matchWorkerStats.droppedSeconds += .05;
+      assert.equal(phases.receive({ count: 2, profilerTimes: { tag: message.profilerTag, sim: 2, pack: 1 } }, f.now()), false);
     }
   }
   const driver = game.platform.driver = new Driver();
@@ -441,7 +443,10 @@ test('the fourth set splits the frame while playing, and its plain arm asks the 
   assert.equal(report.live.live.gpu, null); assert.ok(report.live.liveTimed.gpu.n > 0);
   const { frames, each } = report.live.live.between;
   assert.ok(frames > 0); assert.equal(each.js.p50, 7); assert.equal(each.show.p50, 2); assert.equal(each.worker.p50, 1);
-  assert.equal(report.workerStep.sim.p50, 3); assert.equal(report.workerStep.trip.p50, 4);
+  assert.equal(report.workerStep.sim.p50, 1); assert.equal(report.workerStep.trip.p50, 4);
+  assert.equal(report.workerStep.queue.p50, 2);
+  assert.equal(report.workerStep.outsideService.p50, 1);
+  assert.ok(report.live.live.workerDroppedSeconds > 0);
   assert.equal(report.fixedWorkMs.length, 7);
   assert.equal(game._iwDebugPhases, undefined); assert.equal(Object.hasOwn(driver, '_callback') || Object.hasOwn(driver, '_deliver'), false);
 });

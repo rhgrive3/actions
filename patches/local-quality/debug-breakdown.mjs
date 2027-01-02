@@ -316,6 +316,7 @@ function setPixelRatio(R, pr) {
 }
 
 const liveCounters = (game, at) => ({
+  dropped: game.matchWorkerStats?.droppedSeconds,
   at, ticks: game.s3Clock?.ticks, work: game._iwWorkAcc, workN: game._iwWorkN,
   posted: game.platform?.driver?.metrics?.posted, early: game.platform?.driver?.metrics?.ahead,
 });
@@ -497,7 +498,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     });
     if (paceSet) { const old = game.frameAhead; undo.push(() => { game.frameAhead = old; }); }
     const total = liveRounds + frozenRounds;
-    const speed = [], tick = { sim: [], pack: [], trip: [], steps: [] }, driver = platform?.driver;
+    const speed = [], tick = { sim: [], pack: [], trip: [], steps: [], queue: [], outsideService: [] }, driver = platform?.driver;
     const work = [], frameScopes = [], workerSpeed = [], decode = [], missing = {};
     const longFrames = full ? watchLongFrames(env) : null;
     if (longFrames) undo.push(() => longFrames.restore());
@@ -551,17 +552,31 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       }
       // The match Worker times its own steps when a message carries a tag.
       const sent = new Map(); let tag = 0;
-      own(game, '_iwDebugPhases', { awaiting: true, now, stampSend(message) { message.profilerTag = ++tag; if (sent.size > 64) sent.clear(); sent.set(tag, now());
+      own(game, '_iwDebugPhases', { awaiting: true, now, stampSend(message, queuedAt) {
+          message.profilerTag = ++tag;
+          if (sent.size > 64) sent.clear();
+          sent.set(tag, { at: now(), queuedAt });
           if (full && (detailed() || askSpeed)) { message.profilerDetail = { scopes: detailed(), speed: askSpeed }; askSpeed = false; } },
         receive(data, arrival, read) {
-          const v = data?.profilerTimes, at = v && sent.get(v.tag);
-          if (at === undefined) return false;
+          const v = data?.profilerTimes, entry = v && sent.get(v.tag);
+          if (!entry) return false;
+          const { at, queuedAt } = entry;
           sent.delete(v.tag);
           if (Number.isFinite(v.speed)) workerSpeed.push(v.speed);
           if (Number.isFinite(read)) decode.push(read - arrival);
           if (v.missing) missing.worker = v.missing;
           if (v.scopes) { if (block && at >= block.from && data.count > 0) work.push({ ms: v.sim, steps: data.count, scopes: v.scopes }); return false; }
-          if (block && at >= block.from && data.count > 0) { tick.sim.push(v.sim / data.count); tick.pack.push(v.pack); tick.trip.push(arrival - at); tick.steps.push(data.count); }
+          if (block && at >= block.from && data.count > 0) {
+            tick.sim.push(v.sim / data.count);
+            tick.pack.push(v.pack);
+            tick.trip.push(arrival - at);
+            tick.steps.push(data.count);
+            if (Number.isFinite(queuedAt) && queuedAt >= block.from && queuedAt <= at) tick.queue.push(at - queuedAt);
+            // Pair each reply before computing percentiles. The residual includes
+            // scheduling on both threads and any earlier work still in flight.
+            const outside = arrival - at - v.sim - v.pack;
+            if (Number.isFinite(outside)) tick.outsideService.push(Math.max(0, outside));
+          }
           return false;
         } });
     }
@@ -639,6 +654,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         const n = span > 0 ? liveCounterDelta(lastSample.workN, first.workN) : null;
         const work = span > 0 ? liveCounterDelta(lastSample.work, first.work) : null;
         const ticks = span > 0 ? liveCounterDelta(lastSample.ticks, first.ticks) : null;
+        block.dropped = span > 0 ? liveCounterDelta(lastSample.dropped, first.dropped) : null;
         block.jsMs = n > 0 && work !== null ? round(work * 1000 / n) : null;
         block.ticksPerSecond = ticks !== null ? round(ticks * 1000 / span) : null;
         block.posted = span > 0 ? liveCounterDelta(lastSample.posted, first.posted) : null;
@@ -783,6 +799,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       const sumComplete = key => own.every(b => Number.isFinite(b[key])) ? own.reduce((n, b) => n + b[key], 0) : null;
       liveSummary[arm].postedFrames = sumComplete('posted');
       liveSummary[arm].earlyFrames = sumComplete('early');
+      if (stallSet) liveSummary[arm].workerDroppedSeconds = round(sumComplete('dropped'));
       liveSummary[arm].observedMs = round(sumComplete('observedMs'));
       liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
       const lag = own.flatMap(b => b.lag), held = own.flatMap(b => b.held);
@@ -795,6 +812,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       speed.push(fixedWork(now));
       Object.assign(report, { fixedWorkMs: speed.map(round), workerStep: Object.fromEntries(Object.entries(tick).map(([k, v]) => [k, spread(v)])) });
     }
+    if (stallSet) report.workerStepNote = 'sim is ms per tick. pack and trip are ms per batch. queue ms from oldest queued input to dispatch. outsideService ms from dispatch to receipt excluding batch simulation and packing, including scheduling. workerDroppedSeconds sums discarded clock time in observed windows.';
     if (full) {
       const per = Math.max(1, glFrames), list = Object.entries(glTotal).map(([name, v]) => [name, round(v[0] / per), round(v[1] / per), round(v[2])]);
       const timedMost = [...list].sort((a, b) => b[2] - a[2]).slice(0, 20), calledMost = [...list].sort((a, b) => b[1] - a[1]).slice(0, 12);

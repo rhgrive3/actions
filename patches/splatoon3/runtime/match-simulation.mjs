@@ -108,6 +108,50 @@ class SimulationPaint extends PaintSystem {
     this.dryMesh = { visible: false };
     this._dryU = { uDry: { value: 0 } };
   }
+  // After the body settles, wall drips reuse the same projected rectangles
+  // for up to 3.3 seconds. Only the two growth clocks change. Cache the
+  // accepted commands, never the ownership grid or the whole reply buffer.
+  _emitGrowth(g, tn, dT, dripOnly, bodyOnly = false) {
+    if (!dripOnly || bodyOnly || verify || g.netOrderId || !borders ||
+        g.entryStride !== 8 || g.entries.length < 64 || g.R !== g.entryRadius)
+      return super._emitGrowth(g, tn, dT, dripOnly, bodyOnly);
+    const cached = g._workerDrips;
+    if (cached && cached.layout === borders && cached.entries === g.entries &&
+        cached.length === g.entries.length && cached.radius === g.R &&
+        cached.kind === g.kind && cached.seed === g.seed && cached.team === g.team) {
+      const commands = cached.commands;
+      if (!commands.length) return;
+      reserveAtlas(commands.length);
+      atlasPage.set(commands, atlasUsed);
+      const end = atlasUsed + commands.length;
+      for (let i = atlasUsed + 15; i < end; i += 18) {
+        atlasPage[i] = tn;
+        atlasPage[i + 1] = dT;
+      }
+      atlasUsed = end;
+      this.quads += commands.length / 18;
+      return;
+    }
+    const start = atlasUsed;
+    super._emitGrowth(g, tn, dT, dripOnly, bodyOnly);
+    const words = atlasUsed - start;
+    const other = (this._dripWords || 0) - (cached?.commands.length || 0);
+    // Bound all live copies to 1 MiB. A single copy fits reserveAtlas's
+    // initial page even if the current reply has only just begun.
+    if (words <= 8192 && other + words <= 131072) {
+      g._workerDrips = { layout: borders, entries: g.entries, length: g.entries.length,
+        radius: g.R, kind: g.kind, seed: g.seed, team: g.team, commands: atlasPage.slice(start, atlasUsed) };
+      this._dripWords = other + words;
+    }
+  }
+  _releaseSplatGrowth(g) {
+    // Both the record and its entry array go back to independent pools.
+    if (g?._workerDrips) {
+      this._dripWords -= g._workerDrips.commands.length;
+      g._workerDrips = null;
+    }
+    return super._releaseSplatGrowth(g);
+  }
   _pushQuad(face, u0, u1, v0, v1, lu, lv, dn, r, team, seed, kind, sdu, sdv, sa, tn, dt, dripOnly) {
     // issue570EmitGrowth's body-only pass. Without the flag below it would add
     // and delete an own method on every landing, and property reads on an object

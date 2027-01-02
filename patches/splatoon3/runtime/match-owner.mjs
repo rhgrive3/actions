@@ -581,6 +581,15 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           stats.ticks += data.count;
           stats.maxAckMs = Math.max(stats.maxAckMs, (arrival??performance.now()) - pending.get(first).sent);
           stats.maxBatch = Math.max(stats.maxBatch, data.id - first + 1);
+          // Dispatch already captured inputs before replaying this reply's
+          // atlas and poses. Worker messages cannot re-enter this handler.
+          // Keep pending metadata until presentation has recorded its tick.
+          const advanceQueue = !verify && mailbox.queued > 0 && m.state === 'playing' && data.state === 'playing';
+          if (advanceQueue) {
+            const start = traceRow ? trace.beginAck(traceRow) : null;
+            mailbox.complete(first, data.id);
+            if (traceRow) trace.ack(traceRow, start, trace.now());
+          }
           if (verify) {
             const expected = pending.get(data.id).verify;
             if (first !== data.id || expected.count !== data.count || expected.baseTick !== data.baseTick)
@@ -613,12 +622,12 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             stats.presentMs += spent;
             stats.maxPresentMs = Math.max(stats.maxPresentMs, spent);
           }
-          const ackStart = traceRow ? trace.beginAck(traceRow) : null;
+          const ackStart = traceRow && !advanceQueue ? trace.beginAck(traceRow) : null;
           for (let id = first; id <= data.id; id++) pending.delete(id);
           noteReplyProgress();
-          if (!verify && m.state !== 'judge' && m.state !== 'results')
+          if (!advanceQueue && !verify && m.state !== 'judge' && m.state !== 'results')
             mailbox.complete(first, data.id);
-          if (traceRow) trace.ack(traceRow, ackStart, trace.now());
+          if (traceRow && !advanceQueue) trace.ack(traceRow, ackStart, trace.now());
           if (trace && stats.sent===stats.received && m.state!=='judge' && m.state!=='results')
             trace.calibrate(ping=>worker.postMessage(ping));
           if (verify ? data.proofs.at(-1)[1] === 'judge' : m.state === 'judge' || m.state === 'results') close();

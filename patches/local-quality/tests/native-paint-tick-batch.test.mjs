@@ -123,3 +123,24 @@ test('dry-only early tick never moves the next dry behind its same-tick fresh sp
     assert.equal(f.paint.quads, 0);
   }
 });
+
+test('Worker replay batches within a packet and preserves drying, hook and capacity boundaries', async () => {
+  const { replayPaint } = await import('../../splatoon3/runtime/match-bridge.mjs');
+  const tick = (id, dry = 0) => [id, ...Array(17).fill(0), -1, dry];
+  const packet = Float64Array.from([...tick(0), ...tick(1), ...tick(2, .1), ...tick(3), ...tick(4, .2)]);
+  const before = packet.slice();
+  for (const options of [{}, { hook: true }, { paused: true }, { native: false }, { limit: 1 }]) {
+    const { paint, game, events, draws } = await fixture({ optimized: true, ...options });
+    game.match._presentingWorkerReply = true;
+    paint.renderer = { getRenderTarget() {}, getActiveCubeFace() {}, getActiveMipmapLevel() {}, setRenderTarget() {} };
+    paint._dryU = { uDry: { value: 0 } };
+    paint.level.faces = ['a', 'b', 'c', 'd', 'e'];
+    if (options.limit) paint._iwReplayQuadLimit = () => options.limit;
+    replayPaint(paint, packet);
+    assert.deepEqual(events, ['a','b','dry','c','d','dry','e']);
+    assert.deepEqual(draws.map(d => d.quads), Object.keys(options).length ? [1,1,1,1,1] : [2,2,1]);
+    assert.deepEqual(packet, before);
+    assert.equal(paint.quads, 0);
+    assert.equal(paint.dryMesh.visible, false);
+  }
+});

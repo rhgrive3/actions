@@ -746,18 +746,31 @@ export function replayPaint(paint, q) {
     // A foreground Worker reply can arrive before the first rAF. Older hidden
     // quads must enter the atlas first, including any capacity-triggered draws.
     if (paint._hiddenQuads?.length) paint._resumePaintPresentation();
-    replayRecords(paint, q);
+    replayRecords(paint, q, paint._iwReplayQuadLimit?.() || 0);
   } finally {
     r.setRenderTarget(target, face, mip);
   }
 }
 
 // The wire order is the existing 17 double-precision _pushQuad arguments.
-function replayRecords(paint, q) {
+function replayRecords(paint, q, limit = 0) {
+  let pendingDry = 0;
   for (let i = 0; i < q.length;) {
     const id = q[i++];
     if (id === -1) {
-      const dry = q[i++];
+      const dry = q[i++] || pendingDry;
+      // Drying runs BEFORE its own quads. Append the next tick only
+      // when it has no drying of its own and cannot overflow the batch.
+      // Keep the packet intact for ink history and context restoration.
+      if (limit && paint.quads && i < q.length) {
+        let end = i;
+        while (end < q.length && q[end] !== -1) end += 18;
+        if (q[end + 1] === 0 && paint.quads + (end - i) / 18 <= limit) {
+          pendingDry = dry;
+          continue;
+        }
+      }
+      pendingDry = 0;
       paint.dryMesh.visible = dry > 0;
       paint._dryU.uDry.value = dry;
       try {
