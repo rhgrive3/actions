@@ -13,7 +13,6 @@ const NULL = 0, FALSE = 1, TRUE = 2, UNDEFINED = 3, TEXT = 4;
 const LOW = new Uint8Array(new Uint32Array([1]).buffer)[0] ? 0 : 1, HIGH = 1 - LOW;
 const POSE_SIZE = 14;
 const MAX_TEXTS = 4096;
-const hasOwn = Object.prototype.hasOwnProperty;
 const NO_SHAPE = { names: [], vectors: [], text: null, id: -1, epoch: -1 };
 
 let live = false, num = new Float64Array(8192), words = new Uint32Array(num.buffer), used = 0;
@@ -62,9 +61,12 @@ export function rowWriter(skip) {
     const start = used, previous = source ? seen.get(source) : NO_SHAPE;
     let shape = previous || latest, own = null, n = 0, at = start + 1;
     const { names, vectors } = shape;
-    // for-in visits the own names in the order of Object.keys, without the array.
-    for (const key in source) {
-      if (!hasOwn.call(source, key)) continue;
+    // Actors and pooled shots acquire many optional fields. Enumerate own
+    // keys once, without a prototype walk and ownership check for every slot.
+    const keys = source ? Object.keys(source) : [];
+    reserve(at + keys.length * 3);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
       const v = source[key], type = typeof v;
       let vector = false;
       if (type === 'object') {
@@ -79,17 +81,13 @@ export function rowWriter(skip) {
         own.push(vector ? [key] : key);
       }
       n++;
-      if (at + 3 > num.length) reserve(at + 3);
       if (vector) {
         put(at, v.x);
         put(at + 1, v.y);
         put(at + 2, v.z);
         at += 3;
-        used = at;
-      } else {
-        put(at, v);
-        used = ++at;
-      }
+      } else if (type === 'number' && v === v) num[at++] = v;
+      else put(at++, v);
     }
     if (!own && names.length !== n) own = names.slice(0, n).map((name, i) => (vectors[i] ? [name] : name));
     if (own || shape.text === null) shape = shapeOf(own ?? []);
@@ -101,7 +99,6 @@ export function rowWriter(skip) {
       shape.epoch = epoch;
       shape.id = textId(shape.text);
     }
-    reserve(at);
     num[start] = shape.id;
     used = at;
     return start;

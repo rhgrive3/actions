@@ -897,3 +897,20 @@ test('ink underlay filtering remaps only ordinary face layers and preserves the 
  for(let i=0;i<6;i++)assert.equal(g.attributes.nativeFaceLayer.getX(g.index.array[i]),i<3?0:13);
  display.dispose();
 });
+
+test('a static strip outside the frustum skips submission but translated and moving strips keep Three culling', async () => {
+ const vertices = new Float32Array([2,-12,-5,0,0,1,0,0, 3,-12,-5,0,0,1,1,0, 2,12,-5,0,0,1,0,1]);
+ const o = { name:'rail', active:true, material:'rail', vo:0, vc:3, io:0, ic:3, collidable:true, bounds:[[2,-12,-5],[3,12,-5]] };
+ const camera = new THREE.OrthographicCamera(-1,1,1,-1,.1,10);
+ const f = new THREE.Frustum().setFromProjectionMatrix(camera.projectionMatrix);
+ for (const dynamic of [false,true]) {
+  const {display} = await fixture({vertices,indices:new Uint32Array([0,1,2]),manifest:{sourceMode:'browser-direct',materials:{},objects:[{...o,dynamic}]}});
+  const mesh=display.group.children[0];
+  assert.equal(f.intersectsObject(mesh),true);
+  assert.equal(mesh.intersectsFrustum(f),dynamic);
+  display.group.position.x=-2.5;
+  display.group.updateMatrixWorld(true);
+  assert.equal(mesh.intersectsFrustum(f),true);
+  display.dispose();
+ }
+});

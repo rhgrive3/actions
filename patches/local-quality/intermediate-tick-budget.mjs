@@ -165,7 +165,11 @@ export function installIntermediateTickBudget(api, G) {
   proto.update = function _itbUpdate(dt, s) {
     const lazy = this._itbLazyState === s && this._itbDeferredDt > 0;
     // A discrete state change: the owed ticks are paid under their own state.
-    if (lazy && !sameKey(this._itbLazyKey, discreteKey(s, this._itbKeyScratch ||= []))) this._itbFlush();
+    // A normal deferred pose used to enumerate the same animation fields up
+    // to three times. Reuse only a confirmed match within this call. A flush
+    // can run arbitrary pose hooks, so re-read after a state transition.
+    const unchanged = lazy && sameKey(this._itbLazyKey, discreteKey(s, this._itbKeyScratch ||= []));
+    if (lazy && !unchanged) this._itbFlush();
     const unseen = unseenPoseBot(this, s, G);
     // The distance throttle must not hold back a pose this budget has just paid.
     this._itbUnseen = unseen;
@@ -175,14 +179,17 @@ export function installIntermediateTickBudget(api, G) {
     const stride = this.proceduralBotPose ? PROCEDURAL_STRIDE : UNSEEN_STRIDE;
     const waits = unseen && (tick + (this._dotSlot | 0)) % stride !== 0 &&
       this._itbDeferredDt + (dt > 0 ? dt : 0) <= stride / 60 + 1e-6 &&
-      !!this._itbLazyKey && sameKey(this._itbLazyKey, discreteKey(s, this._itbKeyScratch ||= []));
+      (unchanged || (!!this._itbLazyKey && sameKey(this._itbLazyKey, discreteKey(s, this._itbKeyScratch ||= []))));
     if (waits || intermediateTickDeferred(this, s, G)) {
       this._itbDeferredDt += Number.isFinite(dt) && dt > 0 ? dt : 0;
       this._itbDeferred++;
-      if (unseen || isLocalCharacter(this, s, G)) { this._itbLazyState = s; this._itbLazyKey = discreteKey(s, this._itbLazyKey || []); }
+      if (unseen || isLocalCharacter(this, s, G)) {
+        this._itbLazyState = s;
+        if (!unchanged && !waits) this._itbLazyKey = discreteKey(s, this._itbLazyKey || []);
+      }
       return undefined;
     }
-    if (unseen) this._itbLazyKey = discreteKey(s, this._itbLazyKey || []);
+    if (unseen && !unchanged) this._itbLazyKey = discreteKey(s, this._itbLazyKey || []);
     return pay(this, dt, s);
   };
   return true;

@@ -82,3 +82,17 @@ test('procedural Worker bots reach six ticks only while no pose consumer needs t
     assert.deepEqual(calls.at(-1), [DT, true]);
   }
 });
+
+test('a deferred worker bot reads a stable animation key once per tick', () => {
+  const { ch, s } = fixture(0);
+  let reads = 0;
+  Object.defineProperty(s, 'extraState', { enumerable: true, get() { reads++; return 'stable'; } });
+  ch.update(DT, s);
+  ch.update(DT, s);
+  assert.ok(ch._itbDeferredDt > 0);
+  reads = 0;
+  ch.update(DT, s);
+  assert.equal(reads, 1);
+  assert.equal(ch._itbDeferredDt, 2 * DT);
+  assert.equal(ch.getMuzzle(), 3 * DT);
+});

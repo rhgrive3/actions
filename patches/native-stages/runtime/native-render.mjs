@@ -997,9 +997,10 @@ function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null,inkRaster
 
 // Same Float32 positions, Box3 centre and distance arithmetic as Three's
 // BufferGeometry.computeBoundingSphere, split at bounded vertex batches.
-function* nativeGeometrySphereSteps(g){
+function* nativeGeometrySphereSteps(g,keepBox=false){
  const position=g.getAttribute('position'),box=new THREE.Box3(),point=new THREE.Vector3();
  for(let i=0;i<position.count;i++){box.expandByPoint(point.fromBufferAttribute(position,i));if(i&&i%1024===0)yield;}
+ if(keepBox)g.boundingBox=box;
  const sphere=new THREE.Sphere();box.getCenter(sphere.center);let radiusSq=0;
  for(let i=0;i<position.count;i++){point.fromBufferAttribute(position,i);radiusSq=Math.max(radiusSq,sphere.center.distanceToSquared(point));if(i&&i%1024===0)yield;}
  sphere.radius=Math.sqrt(radiusSq);g.boundingSphere=sphere;
@@ -1647,6 +1648,25 @@ export function isNativeGhostVisual(o,mat){
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
 nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
+// The baked stage is already in world coordinates. A sphere around a long
+// strip of railing or floor often contains the camera while the entire strip
+// lies outside the view. Reject those before Three queues a material or VAO.
+// Keep the ordinary sphere test for moved objects and multi-view frustums.
+const nativeIdentity=new THREE.Matrix4();
+function nativeStaticInView(frustum){
+ if(!frustum.intersectsObject(this))return false;
+ const box=this.geometry.boundingBox;
+ if(!box||!(frustum instanceof THREE.Frustum)||!this.matrixWorld.equals(nativeIdentity))return true;
+ // Leave a raster margin for quantized bounds. Only use lateral planes:
+ // native face layers can offset clip depth without changing XY.
+ const {min,max}=box;
+ for(let i=0;i<4;i++){
+  const {normal:n,constant}=frustum.planes[i];
+  if(n.x*(n.x>0?max.x:min.x)+n.y*(n.y>0?max.y:min.y)+n.z*(n.z>0?max.z:min.z)+constant<-.001)return false;
+ }
+ return true;
+}
+
 function* nativeDisplaySteps(data,textures,quality,{optimization=false,compactVertices=false,prebuilt=false,captureInkDisplayPositions=false}={}){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
@@ -1947,7 +1967,7 @@ gl_Position.z += nativeDepthStep * (min(0.00018, 0.002 / max(1.0, gl_Position.w)
    g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
    g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));
    g.setIndex(new THREE.BufferAttribute(drawIb,1));
-   yield* nativeGeometrySphereSteps(g);
+   yield* nativeGeometrySphereSteps(g,true);
    const mesh=new THREE.Mesh(g,mat);
    mesh.matrixAutoUpdate=false;
    mesh.name=batch.items[0].o.name;
@@ -1965,6 +1985,11 @@ gl_Position.z += nativeDepthStep * (min(0.00018, 0.002 / max(1.0, gl_Position.w)
    group.add(mesh);
    yield;
   }
+ }
+ for(const mesh of group.children){
+  const o=mesh.userData.nativeObject;
+  if(o&&!o.dynamic&&!o.animated&&!o.movable&&mesh.geometry.boundingBox&&mesh.intersectsFrustum===THREE.Mesh.prototype.intersectsFrustum)
+   mesh.intersectsFrustum=nativeStaticInView;
  }
  if(!nativePerfDisabled('draw-order'))orderNativeDraws(group);
  if(occlusion)yield* installNativeOcclusion(group,metrics);

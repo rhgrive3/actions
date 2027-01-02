@@ -18,3 +18,17 @@ test('unsupported, CSP, malformed, decode error, abort and timeout all settle to
 test('prepared and fallback _buildSea retain the complete texture contract and release staging reference',async()=>{
  const api=await geometryFixture({transform:(rel,s)=>rel==='src/world/environment.js'?s+'\nglobalThis.originalWave=makeWaveTexture;':s}),data=makeWaveData(),expected=before();for(const prepared of [null,data]){const t=api.context.originalWave(256,11,prepared);assert.deepEqual(Buffer.from(t.image.data),Buffer.from(expected.image.data));for(const key of ['wrapS','wrapT','magFilter','minFilter','generateMipmaps','anisotropy','colorSpace','type','format'])assert.equal(t[key],expected[key],key);t.dispose();}expected.dispose();const e=Object.create(api.Environment.prototype);e.footprint=[];e._initUniforms();e.root=new api.THREE.Group();e.renderer={};e._waveData=data;e._buildSea();assert.equal(e.U.uWaveTex.value.image.data,data);assert.equal(e._waveData,null);e.sea.geometry.dispose();e.seaMat.dispose();e.U.uWaveTex.value.dispose();
 });
+
+test('composed sea texture reuses equal phases without changing any RGBA byte', async () => {
+  const { adaptMuralAtlas } = await import('../mural-atlas-adapter.mjs');
+  const file = 'src/world/wave-data.js';
+  const src = fs.readFileSync(new URL('../../../inkwave-public/' + file, import.meta.url), 'utf8');
+  const code = adaptMuralAtlas(file, src, (s, anchor, replacement) => {
+    assert.equal(s.split(anchor).length, 2);
+    return s.replace(anchor, replacement);
+  });
+  const make = new Function(code.replace('export function', 'function') + ';return makeWaveData;')();
+  for (const [size, seed] of [[256,11],[256,0],[256,997],[7,47],[64,11]]) {
+    assert.deepEqual(make(size,seed), makeWaveData(size,seed));
+  }
+});

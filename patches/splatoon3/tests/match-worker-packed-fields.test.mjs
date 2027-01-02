@@ -264,3 +264,25 @@ test('the touched cells of a reply keep the order of a Set', () => {
     }
   }
 });
+
+test('growing the reply buffer for a wide vector row preserves previous rows and omits spare space', () => {
+  const stream = rowStream();
+  const wide = Object.create({ inherited: 1 });
+  for (let i = 0; i < 9000; i++) wide['p' + i] = new Vector3(i, -0, 1 - i);
+  try {
+    const first = packFields({ n: -0, state: 'moving', valid: true });
+    const second = packFields(wide);
+    const rows = stream.take();
+    assert.equal(rows.num.length, 4 + 1 + 3 * 9000);
+    openRows(rows);
+    const a = {}, b = {};
+    restorePacked(a, first, THREE);
+    restorePacked(b, second, THREE);
+    assert.deepEqual(a, { n: -0, state: 'moving', valid: true });
+    assert.equal(Object.hasOwn(b, 'inherited'), false);
+    assert.equal(Object.keys(b).length, 9000);
+    for (const key of Object.keys(b)) assert.deepEqual(b[key], wide[key]);
+  } finally {
+    stream.use(false);
+  }
+});
