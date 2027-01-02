@@ -275,3 +275,58 @@ test('a Splatling stream empties evenly and is ended by the match', () => {
     assert.equal(f.runner.charge, 0);
   }
 });
+
+test('the first confirmed charge already moves between replies at display cadence', () => {
+  for (const hz of [30, 60, 120]) for (const [time, seconds] of [[1, false], [1.25, true], [1.5, false]]) {
+    const { local, aim, answer, runner } = charger();
+    local.weapon = { chargeTime: time };
+    const rate = TICK / time, units = seconds ? time : 1;
+    const reply = tick => answer(tick, { charging: true, charge: tick * rate, chargeT: tick * rate * units });
+    answer(0, { charging: false });
+    aim.draw(0);
+    reply(6);
+    for (let tick = 6; tick <= 20; tick += 60 / hz) {
+      if (tick === 14) { reply(9); reply(14); }
+      aim.draw(tick, 1 / hz);
+      near(runner.charge, tick * rate, 1e-10);
+      near(runner.chargeT, tick * rate * units, 1e-10);
+    }
+    aim.settle();
+    near(runner.charge, 14 * rate, 1e-10);
+  }
+});
+
+test('a full Worker queue spreads the last steps across draws without charging past sent time', () => {
+  const { local, aim, answer, runner } = charger();
+  local.weapon = { chargeTime: 1 };
+  answer(8, { charge: 8 / 60, chargeT: 8 / 60 });
+  aim.draw(8);
+  let last = runner.charge;
+  for (let t = 9; t <= 26; t++) {
+    const now = Math.min(t, 20);
+    aim.draw(now, TICK);
+    assert.ok(runner.charge > last && runner.charge <= now / 60 + 1e-10);
+    last = runner.charge;
+  }
+  aim.settle();
+  near(runner.charge, 8 / 60, 1e-10);
+});
+
+test('a slow first batch, release, and recharging with a full tank use their own rates', () => {
+  const { local, aim, answer, runner } = charger();
+  Object.assign(local, { weapon: { chargeTime: 1 }, grounded: false, ink: 0 });
+  answer(0, { charging: false });
+  aim.draw(0);
+  answer(6, { charging: true, charge: 2 / 60, chargeT: 2 / 60 });
+  aim.draw(9);
+  near(runner.charge, 3 / 60, 1e-10);
+  aim.sent({ id: 10, baseTick: 9, input: {} }, true, 1);
+  aim.draw(12);
+  near(runner.charge, 3 / 60, 1e-10);
+  answer(12, { charging: false, charge: 0, chargeT: 0 });
+  Object.assign(local, { grounded: true, ink: 100 });
+  answer(13, { charging: true, charge: 1 / 60, chargeT: 1 / 60 });
+  answer(19, { charge: 7 / 60, chargeT: 7 / 60 });
+  aim.draw(20);
+  near(runner.charge, 8 / 60, 1e-10);
+});

@@ -499,3 +499,29 @@ test('main #820 Blaster guide remains in its native per-family HUD path', async 
   r.f.applyShotGuide(hud, null, 1920, 1080);
   assert.equal(hud.ret.style.translate, '', 'inherited --gx/--gy stylesheet applies');
 });
+
+test('Charger on a moving cover edge: actual ray changes every draw, only the HUD rejects flicker', async () => {
+  const { f, G, THREE, a, projectiles } = await rig('charger');
+  const vec = (x, y, z) => new THREE.Vector3(x, y, z);
+  Object.assign(a.weaponRunner, { charging: true, charge: .5, chargeT: .5 });
+  const muzzle = projectiles._muzzle(a, vec(0, 0, 0)).clone();
+  const dir = projectiles._aimFrom(a, muzzle, vec(0, 0, 0));
+  const edgeX = muzzle.x + (4 - muzzle.z) * dir.x / dir.z;
+  const wall = { id: 0, solid: true, center: vec(edgeX + 1, 1, 4.01), half: vec(1, 2, .01),
+    axes: [vec(1, 0, 0), vec(0, 1, 0), vec(0, 0, 1)], faces: Array(6).fill(-1) };
+  G.level.blocks.push(wall);
+  G.level.queryBlocks = (_x, _z, _xx, _zz, out) => { out.length = 0; out.push(0); return out; };
+  const hud = { ret: { style: {} }, _L: { kind: 'charger', weapon: 'charger' }, _local: () => a };
+  const frame = covered => {
+    wall.center.x = edgeX + 1 + (covered ? -.01 : .01);
+    const hit = f.computeShotGuide(a);
+    assert.equal(!!hit, covered);
+    const screen = f.projectShotGuide(hit, G.camera, 1280, 720);
+    f.applyShotGuide(hud, screen, 1280, 720);
+    return hud.ret.style.translate;
+  };
+  const contact = frame(true);
+  assert.ok(Math.hypot(hud._L.guideX, hud._L.guideY) > 14.5);
+  for (let i = 0; i < 31; i++) assert.equal(frame(i % 2 === 1), contact);
+  assert.equal(frame(false), '');
+});

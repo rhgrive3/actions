@@ -3011,6 +3011,26 @@ export function applyShotGuide(hud, projected, width, height) {
   const y = projected && height > 0 ? projected.y - height / 2 : 0;
   const L = hud._L || (hud._L = {});
   const hasGuide = !!projected;
+  // Grazing a ledge can alternate wall / open sky on consecutive draws.
+  // Show a new Charger obstruction immediately. Once on a surface, require
+  // one more draw away from it before switching to a distant point. Never
+  // draw an intermediate point between two surfaces or alter the shot ray.
+  const single = L.kind === 'charger' || L.kind === 'splatling' || L.kind === 'shooter';
+  const actor = single ? hud._local?.() : null;
+  const active = single && !L.feedbackDead && actor?.form !== 'squid' &&
+    (L.kind === 'shooter' ? hasGuide : !!(actor?.weaponRunner?.charging || actor?.weaponRunner?.streaming));
+  const same = active && L.guideActive && L.guideWeapon === L.weapon && L.guideLife === actor?.netLife &&
+    L.guideWidth === width && L.guideHeight === height;
+  L.guideActive = active;
+  L.guideLife = actor?.netLife;
+  L.guideWeapon = L.weapon;
+  L.guideWidth = width; L.guideHeight = height;
+  const dx = x - L.guideX, dy = y - L.guideY, radius = 14.5 * (L.reticleScale || 1);
+  if (same && L.guideProjected && !L.guidePending && dx * dx + dy * dy > radius * radius) {
+    L.guidePending = true;
+    return L;
+  }
+  L.guidePending = false;
   if (L.guideProjected !== hasGuide || L.guideX == null || Math.abs(x - L.guideX) > 0.05 || Math.abs(y - L.guideY) > 0.05) {
     L.guideX = x; L.guideY = y; L.guideProjected = hasGuide;
     // No projected guide: restore the inherited Bucket/Blaster CSS offsets.

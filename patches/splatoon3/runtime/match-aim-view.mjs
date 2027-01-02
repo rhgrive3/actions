@@ -5,7 +5,8 @@ import { boundedPadYawRate, s3PadMultiplier } from './pad-sensitivity.mjs';
 // one or more displayed frames after the input, at uneven moments. Showing only
 // the answer makes the reticle, the laser and the charge ring stand still and
 // then jump. Draw instead the last answer plus the look input it has not used
-// yet, and carry a running charge on at the speed of the last two answers.
+// yet. Start a confirmed local charge at the weapon rate, then track its
+// measured speed (including low ink and time in the air).
 // Presentation only: every answer overwrites these values, and nothing written
 // here is sent back as the player's aim or charge.
 const TICK = 1 / 60;
@@ -96,6 +97,20 @@ const holdsFire = s => {
     s.mobile?.held?.some(k => k === 'fire' || k === 'brushFire') || s.mobile?.pressed?.has('fire') || s.mobile?.pressed?.has('brushFire'));
 };
 
+// A batch can cover much of a short charge. Waiting for two batches to
+// measure a slope leaves the first arc stationary. Only seed after the
+// Worker has actually begun charging. chargeT is seconds on the original
+// Splatling and normalized on Chargers and catalogue weapons.
+function initialChargeRate(actor, values, steps) {
+  const time = actor.weapon?.chargeTime;
+  if (!(time > 0 && Number.isFinite(time) && values.charge > 0 && values.chargeT > 0)) return null;
+  let rate = TICK / time;
+  if (actor.grounded === false || actor.ink <= 0) {
+    rate = Math.min(rate, values.charge / Math.max(1, steps));
+  }
+  return { charge: rate, chargeT: rate * (values.chargeT / values.charge) };
+}
+
 export function createAimView(G, m, input) {
   const waiting = [], charges = [];
   const padLook = { x: 0, y: 0 }, padAhead = { x: 0, y: 0 };
@@ -127,7 +142,9 @@ export function createAimView(G, m, input) {
       values.burstT = r?.burstT;
       values.elapsed = r?.catalogState?.streamElapsed;
       if (mode !== s.mode || (mode === CHARGING && values.charge < old.charge)) {
-        s.speed = mode === CHARGING ? s.rate : null;
+        const initial = mode === CHARGING && a === m.local && initialChargeRate(a, values, steps);
+        s.speed = initial || (mode === CHARGING ? s.rate : null);
+        s.starting = !!initial;
         // Start from what this charge brought along: a recharge during a
         // stream or a stored charge did not begin empty.
         s.shown = mode === CHARGING ? Math.max(0, values.charge - (s.rate?.charge ?? 0) * Math.max(0, steps)) : null;
@@ -157,7 +174,7 @@ export function createAimView(G, m, input) {
     }
   }
 
-  function chargeWrite(now, passed) {
+  function chargeWrite(now, frameSteps) {
     for (let i = 0; i < charges.length; i++) {
       const s = charges[i], a = m.actors[i], speed = s.speed;
       if (!s.mode || a !== s.actor || !a.weaponRunner) continue;
@@ -174,10 +191,23 @@ export function createAimView(G, m, input) {
         s.shown = s.values.charge;
         continue;
       }
+      const congested = a === m.local && released === null && steps >= MAX_AHEAD - 3;
       steps = Math.min(steps, (ALMOST_FULL - s.values.charge) / speed.charge);
-      // A late first answer already holds many steps: run up to it quickly
-      // instead of appearing there. A slower charge waits, it never runs back.
-      let shown = Math.min(s.values.charge + speed.charge * steps, s.shown + CATCH_UP * speed.charge * passed);
+      const goal = s.values.charge + speed.charge * steps;
+      // Multiple replies may arrive before the first draw. Start at the
+      // latest estimate once, without a burst of triple-speed frames.
+      let shown = goal;
+      if (!s.starting) {
+        // Near the queue limit the simulation clock may stop for several
+        // draws. Spread the last few available steps over those draws,
+        // never extrapolating beyond the budget or the release step.
+        if (congested && goal > s.shown) {
+          shown = s.shown + (goal - s.shown) * -Math.expm1(-frameSteps / 2);
+        }
+        const catchUp = a === m.local && a.weapon?.chargeTime > 0 ? 1.5 : CATCH_UP;
+        shown = Math.min(shown, s.shown + catchUp * speed.charge * frameSteps);
+      }
+      s.starting = false;
       if (shown < s.shown && s.shown - shown < 0.1) shown = s.shown;
       s.shown = shown;
       chargeApply(s, (shown - s.values.charge) / speed.charge);
@@ -222,11 +252,11 @@ export function createAimView(G, m, input) {
       chargeRecord(tick);
     },
     // `now` is the main clock in steps, including the part of the next one.
-    draw(now) {
+    draw(now, dt = 0) {
       if (!answer) return;
       const passed = last === null ? 0 : Math.max(0, now - last);
       last = now;
-      chargeWrite(now, passed);
+      chargeWrite(now, Math.max(passed, dt / TICK));
       if (!steers()) {
         // Leave every other camera exactly as the answer placed it.
         if (written) {

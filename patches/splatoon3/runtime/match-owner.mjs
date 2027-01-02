@@ -327,7 +327,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         if (started && !disposed && smooth) {
           const now = clock.ticks + clock.accumulator / TICK;
           stats.viewDelaySteps = smooth.draw(now);
-          aimView?.draw(now);
+          aimView?.draw(now, dt);
         }
         return handled;
       },
