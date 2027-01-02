@@ -81,3 +81,60 @@ test('wide queries skip only exterior hypot calls and still evaluate the exact b
  assert(points.some(([x,z])=>x===34&&z===0),'circle boundary uses original hypot');
  assert(points.some(([x,z])=>x===34&&z===34),'square corner still uses original circle rejection');
 });
+
+test('worker paint searches keep ordered goals through detours, spawn barriers and loadout changes',async()=>{
+ const {prepareWorkerPaintGoals,nativePaintGoalIds}=await import('../runtime/native-bots.mjs');
+ const reference=grid(65,1.5),worker=grid(65,1.5);
+ for(const nav of [reference,worker]){
+  const ns=nav.nodes;
+  // Only the one-way detour outside the goal circle leads to node 2.
+  ns[0].nb=[{to:1},{to:3,climb:{kind:'gap-jump'}},{to:4,climb:{kind:'approach'}}];
+  ns[1].x=35;ns[1].nb=[{to:2}];ns[2].nb=[{to:0,climb:{kind:'gap-jump'}}];
+  ns[3].nb=[];ns[4].nb=[];ns[3].x=34;ns[4].x=34.00000000000001;
+  for(let i=5;i<ns.length;i++){
+   if(i%23===0)ns[i].zone=1;
+   if(i%17===0)ns[i].nativePaintable=false;
+   if(i%29===0)nav.valid[i]=0;
+  }
+ }
+ prepareWorkerPaintGoals(worker);
+ const work=worker._nativePaintGoalWork;
+ assert.ok(work.packed);
+ const bots=[brain(),brain()];
+ function check(start,team,weaponId,points,wallApproach=true){
+  const result=[reference,worker].map((nav,k)=>{
+   nav.start=start;
+   Object.assign(bots[k].a,{team,weaponId,s3:{abilityPoints:{speed:points}}});
+   return nativePaintGoalIds(bots[k],{nav,level:{manifest:{sourceNavigation:{wallApproach}}}});
+  });
+  assert.deepEqual(result[1],result[0]);
+  assert.deepEqual(worker._nativePaintGoalWork.seen,reference._nativePaintGoalWork.seen);
+  return result[1];
+ }
+ assert.deepEqual(check(0,0,'charger',0),[0,2]);
+ assert.deepEqual(check(0,0,'shooter',0),[0,3,2]);
+ assert.deepEqual(check(0,0,'shooter',3),[0,2]);
+ assert.deepEqual(check(2,0,'shooter',0),[2,0,3]);
+ assert.deepEqual(check(2,0,'charger',0),[2]);
+ assert.deepEqual(check(2,0,'charger',0,false),[2,0,3]);
+ for(const nav of [reference,worker])nav._nativePaintGoalWork.stamp=0xffffffff;
+ for(const team of [0,1])for(const start of [130,221,399,1777])check(start,team,'shooter',0);
+ assert.equal(worker._nativePaintGoalWork,work);
+});
+
+test('worker search drops packed routes on graph replacement and bounds extra storage',async()=>{
+ const {prepareWorkerPaintGoals,nativePaintGoalIds}=await import('../runtime/native-bots.mjs');
+ const nav=grid(6);
+ prepareWorkerPaintGoals(nav);
+ const old=nav._nativePaintGoalWork;
+ assert.ok(old.packed);
+ nav.nodes=grid(6).nodes;
+ nav.nodes[0].nb=[];
+ assert.deepEqual(nativePaintGoalIds(brain(),{nav}),[0]);
+ assert.notEqual(nav._nativePaintGoalWork,old);
+ assert.equal(nav._nativePaintGoalWork.packed,undefined);
+ const tooLarge=grid(2);
+ tooLarge.nodes[0].nb=new Array(524288);
+ prepareWorkerPaintGoals(tooLarge);
+ assert.equal(tooLarge._nativePaintGoalWork,undefined);
+});

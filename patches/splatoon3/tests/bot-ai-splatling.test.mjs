@@ -1190,3 +1190,23 @@ test('Ballpoint long-range mode lead correction uses catalogRecord.parameters, p
   assert.equal(resHidden, null);
   assert.equal(trackedCalls, callsBeforeHidden);
 });
+
+test('a stuck Hydra skips the strafe terrain check and resumes at the original threshold', () => {
+  const actor = makeActor({ weapon: { id: 's3-spinner-hyper', sourceMainActor: 'WeaponSpinnerHyper' },
+    wr: { streaming: true, burstFrac: .6 } });
+  const brain = { t: 1, path: [0, 1], _turfPaintLatch: true };
+  const G = { nav: { nodes: Array(5) }, match: { mode: 'turf', time: 100 } };
+  for (const hz of [30, 60, 120]) {
+    for (const noProg of [.081, .08]) {
+      brain.noProg = noProg;
+      let checks = 0;
+      const ctx = { pitchReady: true, wantPaintNow: true, cache: { flankBias: .4 },
+        resolvePathStrafeScale() { checks++; return 1; } };
+      const move = makeMove();
+      applySplatlingTurfPaint(brain, G, actor, 1 / hz, move, true, 0, .55, ctx);
+      assert.equal(checks, noProg > .08 ? 0 : 1);
+      assert.equal(move.x === 0, noProg > .08);
+      assert.equal(ctx.strafeHandled, true);
+    }
+  }
+});

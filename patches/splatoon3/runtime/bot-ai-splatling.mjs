@@ -754,8 +754,6 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
 
     // Active lateral strafe ("カニ歩き塗り") during stream emission via Track A resolvePathStrafeScale
     if (wantMove && move) {
-      const hasNav = Array.isArray(brain?.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-      const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getSplatlingPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
       const _spOvStrafe = (arch.key === 'hyper' || arch.key === 'hypershort') ? getWeaponTurfOverride(actor.weapon) : null;
       let baseStrafe = Number.isFinite(_spOvStrafe?.paintStrafe) ? _spOvStrafe.paintStrafe : arch.paintStrafe;
       if (arch.key === 'hypershort') {
@@ -765,7 +763,11 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       }
       const stuckCut = (arch.key === 'hyper' || arch.key === 'hypershort') &&
         ((brain?._trueStuckT || 0) > 0.08 || (brain?.noProg || 0) > 0.08);
-      const strafe = stuckCut ? 0 : baseStrafe * pathScale;
+      // A stuck bot never strafes. Avoid the route lookup and eight water
+      // checks when their result would be discarded.
+      const hasNav = Array.isArray(brain?.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
+      const pathScale = stuckCut || ctx?.suppressStrafe ? 0 : (hasNav ? getSplatlingPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
+      const strafe = baseStrafe * pathScale;
       if (strafe > 0) {
         applyLateralStrafeInPlace(brain, actor, safeDt, move, baseYaw, strafe, cache?.flankBias || 0);
       }

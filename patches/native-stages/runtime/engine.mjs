@@ -5,7 +5,7 @@ export { buildNativeNav, buildNativeNavAsync } from './native-nav.mjs';
 export { buildNativeMinimap, buildNativeMinimapAsync } from './native-minimap.mjs';
 export { nativeRankedStage } from './native-ranked.mjs';
 export { nativeInitialLanding,nativeArenaBasis,nativeSpawnYaw,nativeRetreatCoordinate } from './native-spawn.mjs';
-export { nativePaintGoalIds } from './native-bots.mjs';
+export { nativePaintGoalIds, prepareWorkerPaintGoals } from './native-bots.mjs';
 export { nativeClimbTransition,updateNativeClimb,nativeClimbTravelForm } from './native-climb.mjs';
 export { nativeSourceWaypointReached,nativeSourceTravelInput,nativeSourceFootSupported } from './native-bot-support.mjs';
 export {nativeSourceGroundedForm} from './native-bot-form.mjs';

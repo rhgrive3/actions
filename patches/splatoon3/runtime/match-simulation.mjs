@@ -3,7 +3,7 @@ import { applyWorkerAimSettingsDelta } from './match-aim-settings.mjs';
 import { G, emit, on } from '../../../src/core/ctx.js';
 import { trackWorkerCompactCanopy } from './audio/worker-canopy.mjs';
 import { NavGraph } from '../../../src/game/nav.js';
-import { NativeLevel, NativePhysics } from '../../native-stages/runtime/engine.mjs';
+import { NativeLevel, NativePhysics, prepareWorkerPaintGoals } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 import { Character } from '../../../src/game/character.js';
 import { PaintSystem } from '../../../src/world/paint.js';
@@ -340,6 +340,7 @@ async function init(d) {
   if (!verify) level.cacheWorkerGround(game.s3Clock);
   G.physics = new NativePhysics(level);
   const nav = (G.nav = Object.assign(new NavGraph(level, G.physics, { deferBuild: !!d.nav }), d.nav));
+  if (!verify && d.nav) prepareWorkerPaintGoals(nav);
   G.paint = new SimulationPaint(null, level, {
     atlasSize: d.size,
     maxDensity: d.size >= 4096 ? 30 : 18,
